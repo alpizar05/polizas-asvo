@@ -1,6 +1,6 @@
 'use client';
 
-import ReviewHistory from './ReviewHistory';
+import RequestDialog,{type RequestAction} from './RequestDialog';
 import {fields} from '@/lib/fields';
 import {emptyAdminFilters,filterAdminRows,paymentMethodOptions,policyOptions} from '@/lib/admin-filters';
 import { useEffect, useRef, useState } from 'react';
@@ -26,6 +26,7 @@ type Admin = {
 
 function Panel() {
   const { data: session, status } = useSession();
+  const [requestAction,setRequestAction]=useState<RequestAction|null>(null);
   const [rows, setRows] = useState<Row[]>([]);
   const resultsRef=useRef<HTMLParagraphElement>(null);
   const [admins, setAdmins] = useState<Admin[]>([]);
@@ -72,19 +73,11 @@ function Panel() {
     if (status === 'authenticated') load();
   }, [status]);
 
-  async function review(id: string, decision: string) {
-    const reason=prompt(decision==='REJECTED'?'Motivo del rechazo (obligatorio):':'Motivo u observaciones de aprobación (opcional):');
-    if(reason===null)return;
-    if(decision==='REJECTED'&&!reason.trim())return;
-    if (!confirm('¿Confirmar esta acción?')) return;
-
-    try {
-      await call('review', { id, decision, reason });
-      await load();
-      requestAnimationFrame(()=>resultsRef.current?.focus());
-    } catch (e) {
-      alert(String(e));
-    }
+  async function submitRequestAction(action:RequestAction,reason:string){
+    if(action.kind==='details')return;
+    if(action.kind==='APPROVED'||action.kind==='REJECTED')await call('review',{id:action.row.id,decision:action.kind,reason});
+    else await call(action.kind,{id:action.row.id});
+    await load();
   }
 
   async function add(e: React.FormEvent) {
@@ -220,7 +213,7 @@ function Panel() {
               {!visible.length&&<tr><td colSpan={5} className="empty-results">{rows.length?'No hay solicitudes que coincidan con estos filtros.':'Todavía no hay solicitudes registradas.'}</td></tr>}
               {pageRows.map((r) => (
                 <tr key={r.id}>
-                  <td>
+                  <td data-label="Persona voluntaria">
                     <b>{r.name}</b>
                     <small>
                       {r.email}
@@ -230,11 +223,11 @@ function Panel() {
                       {r.id}
                     </small>
                   </td>
-                  <td>
+                  <td data-label="Pago">
                     <span className="payment-method">{r.method}</span>
                     <small>Referencia: {r.reference || 'Sin referencia'}</small><small>Póliza a pagar: ₡{Number(r.selectedPolicy).toLocaleString("es-CR")}</small>
                   </td>
-                  <td>
+                  <td data-label="Estado">
                     <span className={'badge ' + r.status}>
                       {r.status === 'PENDING'
                         ? 'Pendiente'
@@ -242,28 +235,27 @@ function Panel() {
                           ? 'Confirmado'
                           : 'Rechazado'}
                     </span>
-                    <small>{r.reason}</small><small>Enlace de consulta: {r.statusEmailStatus==='SENT'?'Correo reenviado':r.statusEmailStatus==='ERROR'?'No se pudo reenviar':'Incluido en los nuevos correos'}</small>
+                    <small>{r.reason}</small><details className="request-mail-details"><summary>Notificaciones</summary><small>Enlace de consulta: {r.statusEmailStatus==='SENT'?'Correo reenviado':r.statusEmailStatus==='ERROR'?'No se pudo reenviar':'Incluido en los nuevos correos'}</small>
                     <small>Correo de recepción: {r.receivedEmailStatus==='SENT'?'Enviado':r.receivedEmailStatus==='ERROR'?'No enviado; revisar Apps Script':r.receivedEmailStatus==='PENDING'?'Pendiente':'Sin registro'}</small>
                     {r.status==='REJECTED'&&<small>Correo de rechazo: {r.rejectionEmailStatus==='SENT'?'Enviado':r.rejectionEmailStatus==='ERROR'?'No enviado; reenviar enlace':'Sin registro'}</small>}
                     {r.reuploadEmailStatus&&<small>Correo de nuevo comprobante: {r.reuploadEmailStatus==='SENT'?'Enviado':'No enviado'}</small>}
-                    {r.status==='APPROVED'&&<small>Correo de aprobación: {r.paymentEmailStatus==='SENT'?'Enviado':r.paymentEmailStatus==='ERROR'?'No enviado; revisar Apps Script':'Sin registro'}</small>}
+                    {r.status==='APPROVED'&&<small>Correo de aprobación: {r.paymentEmailStatus==='SENT'?'Enviado':r.paymentEmailStatus==='ERROR'?'No enviado; revisar Apps Script':'Sin registro'}</small>}</details>
                   </td>
-                  <td>
+                  <td data-label="Comprobante">
                     <a target="_blank" rel="noopener noreferrer" href={'/api/receipt/'+encodeURIComponent(r.id)}>Ver comprobante ↗</a>
-                    <ReviewHistory id={r.id} value={r.reviewHistory}/>
-                    <details><summary>Ver datos de la solicitud</summary>{r.address&&!r.province&&<p><b>Dirección anterior:</b> {r.address}</p>}{fields.map(f=><p key={f.name}><b>{f.label}:</b> {r[f.name]}</p>)}</details>
+                    <button type="button" className="request-details-button" aria-label={'Ver detalle de '+r.name} onClick={()=>setRequestAction({row:r,kind:'details'})}>Ver detalle e historial</button>
                   </td>
-                  <td className="request-actions-cell">
+                  <td data-label="Acciones" className="request-actions-cell">
                     <div className="request-actions" role="group" aria-label={'Acciones para '+r.name}>
                       {r.status === 'PENDING' && <div className="review-actions">
-                        <button className="approve-action" aria-label={'Aprobar pago de '+r.name} onClick={() => review(r.id, 'APPROVED')}>✓ Aprobar</button>
-                        <button className="reject-action" aria-label={'Rechazar comprobante de '+r.name} onClick={() => review(r.id, 'REJECTED')}>✕ Rechazar</button>
+                        <button className="approve-action" aria-label={'Aprobar pago de '+r.name} onClick={() => setRequestAction({row:r,kind:'APPROVED'})}>✓ Aprobar</button>
+                        <button className="reject-action" aria-label={'Rechazar comprobante de '+r.name} onClick={() => setRequestAction({row:r,kind:'REJECTED'})}>✕ Rechazar</button>
                       </div>}
                       <details className="request-more-actions">
                         <summary>Más acciones</summary>
                         <div className="request-secondary-actions">
-                          <button aria-label={'Enviar enlace de consulta a '+r.name} onClick={async()=>{if(!confirm('¿Enviar un nuevo enlace de consulta al correo de esta solicitud? El enlace anterior quedará invalidado.'))return;try{await call('sendStatusLink',{id:r.id});await load();}catch(error){alert(String(error));}}}>Enviar enlace de consulta</button>
-                          {r.status==='REJECTED'&&<button aria-label={'Reenviar enlace para corregir comprobante a '+r.name} onClick={async()=>{if(!confirm('¿Enviar otro correo con un enlace nuevo? El enlace anterior quedará invalidado.'))return;try{await call('resendRejection',{id:r.id});await load();}catch(error){alert(String(error));}}}>Reenviar enlace de corrección</button>}
+                          <button aria-label={'Enviar enlace de consulta a '+r.name} onClick={()=>setRequestAction({row:r,kind:'sendStatusLink'})}>Enviar enlace de consulta</button>
+                          {r.status==='REJECTED'&&<button aria-label={'Reenviar enlace para corregir comprobante a '+r.name} onClick={()=>setRequestAction({row:r,kind:'resendRejection'})}>Reenviar enlace de corrección</button>}
                         </div>
                       </details>
                     </div>
@@ -285,6 +277,7 @@ function Panel() {
         </nav>
       </div>
 
+      <RequestDialog action={requestAction} onClose={()=>setRequestAction(null)} onSubmit={submitRequestAction}/>
       {role === 'ADMIN' && (
         <div className='panel'>
           <h2>Administrar accesos</h2>
